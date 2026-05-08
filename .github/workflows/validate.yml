@@ -1,0 +1,87 @@
+name: Validate K8s + Terraform
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate-terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.7.x"
+
+      - name: Terraform fmt check
+        run: terraform -chdir=terraform fmt -check -recursive
+
+      - name: Validate root module
+        run: |
+          cd terraform
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validate EKS module
+        run: |
+          cd terraform/modules/eks
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validate VPC module
+        run: |
+          cd terraform/modules/vpc
+          terraform init -backend=false
+          terraform validate
+
+  validate-manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install kubeval
+        run: |
+          curl -sL https://github.com/instrumenta/kubeval/releases/latest/download/kubeval-linux-amd64.tar.gz \
+            | tar xz -C /usr/local/bin
+
+      - name: Validate Kubernetes manifests
+        run: |
+          find manifests -name "*.yaml" | while read f; do
+            echo "Validating: $f"
+            kubeval --strict "$f" && echo "  OK: $f"
+          done
+
+  validate-helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+
+      - name: Helm lint monitoring values
+        run: |
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+          helm repo update
+          helm lint prometheus-community/kube-prometheus-stack \
+            -f helm/monitoring/values.yaml \
+            --set grafana.adminPassword=dummy || true
+
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run tfsec on Terraform
+        uses: aquasecurity/tfsec-action@v1.0.0
+        with:
+          working_directory: terraform
+          soft_fail: true
+
+      - name: Run Checkov on manifests
+        uses: bridgecrewio/checkov-action@master
+        with:
+          directory: manifests
+          framework: kubernetes
+          soft_fail: true

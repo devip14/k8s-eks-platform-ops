@@ -1,0 +1,98 @@
+# Prometheus + Grafana stack values for data platform monitoring
+# Deploy: helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+#           -f helm/monitoring/values.yaml -n monitoring
+
+grafana:
+  enabled: true
+  adminPassword: ""  # Set via --set grafana.adminPassword=... or external secret
+  persistence:
+    enabled: true
+    size: 10Gi
+  datasources:
+    datasources.yaml:
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          type: prometheus
+          url: http://kube-prometheus-stack-prometheus:9090
+          isDefault: true
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: platform
+          folder: Platform
+          type: file
+          options:
+            path: /var/lib/grafana/dashboards/platform
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+
+prometheus:
+  prometheusSpec:
+    retention: 15d
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 50Gi
+    additionalScrapeConfigs:
+      - job_name: data-platform-jobs
+        static_configs:
+          - targets: ["data-platform-metrics:8080"]
+    resources:
+      requests:
+        memory: 2Gi
+        cpu: 500m
+      limits:
+        memory: 4Gi
+        cpu: 2000m
+
+alertmanager:
+  alertmanagerSpec:
+    storage:
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 5Gi
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      group_by: ['alertname', 'namespace']
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+      receiver: platform-slack
+    receivers:
+      - name: platform-slack
+        slack_configs:
+          - api_url: ""  # Set via secret
+            channel: "#platform-alerts"
+            title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+            text: '{{ range .Alerts }}{{ .Annotations.description }}{{ end }}'
+
+nodeExporter:
+  enabled: true
+
+kubeStateMetrics:
+  enabled: true
+
+defaultRules:
+  rules:
+    alertmanager: true
+    etcd: false
+    general: true
+    kubeApiserver: true
+    kubeApiserverAvailability: true
+    kubelet: true
+    kubePrometheusNodeAlerting: true
+    kubeScheduler: false
+    network: true
+    node: true
